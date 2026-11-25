@@ -23,7 +23,15 @@ DEFAULT_CONFIG: dict = {
     "device": "auto",
     "hotkey": "ctrl+shift+d",      # Windows only; on Linux bind it in your desktop's settings
     "input_device": None,          # sounddevice input name/index; null = system default
-    "remove_fillers": True,        # drop "um", "uh", ...
+    # "verbatim": exactly what was heard. "clean": without "um", "uh" and stutters.
+    # "polished": clean, then a language model on this computer fixes grammar and punctuation
+    # (needs Ollama or LM Studio; falls back to "clean" when it can't reach one).
+    "style": "clean",
+    # "polished": a local OpenAI-compatible server. Ollama "http://localhost:11434/v1",
+    # LM Studio "http://localhost:1234/v1". Only this computer or a private network address.
+    "polish_url": "http://localhost:11434/v1",
+    "polish_model": "",            # model name on that server; "" = the first one it lists
+    "polish_timeout": 30,          # seconds; a model that isn't loaded yet takes a few
     "trailing_space": True,        # add a space after the text so consecutive dictations join
     "pulse_source": None,          # Linux: PulseAudio/PipeWire source name (or a list, first
                                    # one present wins) from `pactl list short sources`
@@ -48,6 +56,8 @@ def load_config() -> dict:
     if path.exists():
         try:
             user = json.loads(path.read_text(encoding="utf-8"))
+            if "remove_fillers" in user:  # before 0.2: a toggle instead of the style
+                user.setdefault("style", "clean" if user.pop("remove_fillers") else "verbatim")
             unknown = sorted(set(user) - set(DEFAULT_CONFIG))
             if unknown:
                 log.warning("Unknown settings in %s ignored: %s", path, ", ".join(unknown))
@@ -75,6 +85,8 @@ def set_config_value(key: str, value):
         log.exception("Couldn't read %s; not saving %s", path, key)
         return
     data[key] = value
+    if key == "style":
+        data.pop("remove_fillers", None)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 

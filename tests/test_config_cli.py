@@ -33,6 +33,15 @@ def test_load_config_defaults_and_overrides(home):
     assert "bogus" not in cfg
 
 
+def test_old_remove_fillers_becomes_style(home):
+    path = paths.config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"remove_fillers": False}), encoding="utf-8")
+    assert config.load_config()["style"] == "verbatim"
+    config.set_config_value("style", "polished")
+    assert json.loads(path.read_text(encoding="utf-8")) == {"style": "polished"}
+
+
 def test_bad_config_falls_back_to_defaults(home):
     path = paths.config_path()
     path.parent.mkdir(parents=True)
