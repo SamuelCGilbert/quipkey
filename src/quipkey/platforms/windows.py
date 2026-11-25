@@ -195,6 +195,105 @@ class HotkeyThread(threading.Thread):
                 log.error("Failed to re-register hotkey after passthrough")
 
 
+# -- clipboard paste, for apps that scramble fast typing (paste_apps; Windows 11 Notepad drops and
+# reorders keystrokes that arrive in a burst, and no fixed delay between them is reliably enough)
+CF_UNICODETEXT, GMEM_MOVEABLE, VK_CONTROL, VK_V = 13, 0x0002, 0x11, 0x56
+for _f, _args, _res in (
+        (user32.OpenClipboard, [wintypes.HWND], wintypes.BOOL),
+        (user32.EnumClipboardFormats, [wintypes.UINT], wintypes.UINT),
+        (user32.GetClipboardData, [wintypes.UINT], wintypes.HANDLE),
+        (user32.SetClipboardData, [wintypes.UINT, wintypes.HANDLE], wintypes.HANDLE),
+        (user32.RegisterClipboardFormatW, [wintypes.LPCWSTR], wintypes.UINT),
+        (kernel32.GlobalAlloc, [wintypes.UINT, ctypes.c_size_t], wintypes.HGLOBAL),
+        (kernel32.GlobalSize, [wintypes.HGLOBAL], ctypes.c_size_t),
+        (kernel32.GlobalLock, [wintypes.HGLOBAL], ctypes.c_void_p),
+        (kernel32.GlobalUnlock, [wintypes.HGLOBAL], wintypes.BOOL),
+        (kernel32.GlobalFree, [wintypes.HGLOBAL], wintypes.HGLOBAL)):
+    _f.argtypes, _f.restype = _args, _res
+# Formats whose data isn't plain memory (bitmaps, metafiles, palettes, owner display): skipped
+# when saving; Windows makes CF_BITMAP again from the saved CF_DIB.
+_HANDLE_FORMATS = {2, 3, 9, 14, 0x80, 0x82, 0x83, 0x8E}
+
+
+def _open_clipboard() -> bool:
+    for _ in range(20):  # another app may have it open for a moment
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _global(data: bytes):
+    h = kernel32.GlobalAlloc(GMEM_MOVEABLE, max(len(data), 1))
+    if h:
+        ctypes.memmove(kernel32.GlobalLock(h), data, len(data))
+        kernel32.GlobalUnlock(h)
+    return h
+
+
+def _set_clipboard(items: list[tuple[int, bytes]], private: bool) -> bool:
+    """Replace the clipboard with `items`. private: keep it out of clipboard history (Win+V) and
+    clipboard managers."""
+    if private:
+        items = items + [
+            (user32.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing"), b"\0"),
+            (user32.RegisterClipboardFormatW("CanIncludeInClipboardHistory"), b"\0\0\0\0")]
+    if not _open_clipboard():
+        return False
+    try:
+        user32.EmptyClipboard()
+        for fmt, data in items:
+            h = _global(data)
+            if h and not user32.SetClipboardData(fmt, h):
+                kernel32.GlobalFree(h)
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def _save_clipboard() -> list[tuple[int, bytes]] | None:
+    if not _open_clipboard():
+        return None
+    saved = []
+    try:
+        name = ctypes.create_unicode_buffer(64)
+        fmt = user32.EnumClipboardFormats(0)
+        while fmt:
+            # OLE's own formats point at a live object in the copying app: not data to restore
+            ole = fmt >= 0xC000 and user32.GetClipboardFormatNameW(fmt, name, 64) and \
+                name.value in ("DataObject", "Ole Private Data")
+            if fmt not in _HANDLE_FORMATS and not ole:
+                h = user32.GetClipboardData(fmt)
+                size = kernel32.GlobalSize(h) if h else 0
+                p = kernel32.GlobalLock(h) if size else None
+                if p:
+                    saved.append((fmt, ctypes.string_at(p, size)))
+                    kernel32.GlobalUnlock(h)
+            fmt = user32.EnumClipboardFormats(fmt)
+    finally:
+        user32.CloseClipboard()
+    return saved
+
+
+def paste_text(text: str) -> bool:
+    """Paste `text` with Ctrl+V into the focused window, then put the clipboard back."""
+    saved = _save_clipboard()
+    if saved is None or not _set_clipboard(
+            [(CF_UNICODETEXT, (text + "\0").encode("utf-16-le"))], private=True):
+        log.warning("Couldn't open the clipboard to paste")
+        return False
+    for vk, flags in ((VK_CONTROL, 0), (VK_V, 0), (VK_V, KEYEVENTF_KEYUP),
+                      (VK_CONTROL, KEYEVENTF_KEYUP)):
+        _send([(vk, 0, flags)])
+        time.sleep(0.02)  # these apps drop keys that come too fast, Ctrl+V included
+    time.sleep(0.5)  # the app reads the clipboard after it handles Ctrl+V
+    if saved:
+        _set_clipboard(saved, private=True)  # it's in the history already, from when it was copied
+    else:
+        _set_clipboard([], private=False)
+    return True
+
+
 def wait_modifiers_released(timeout=1.5):
     end = time.time() + timeout
     while time.time() < end:
@@ -273,6 +372,9 @@ class WindowsPlatform(Platform):
             if not focus_window(target):
                 log.warning("Couldn't bring back the window dictation started in; not typing")
                 return False
+        exe = foreground_exe().lower()
+        if exe and exe in (a.lower() for a in cfg.get("paste_apps") or ()):
+            return paste_text(text)
         data = text.encode("utf-16-le")
         units = [int.from_bytes(data[i:i + 2], "little") for i in range(0, len(data), 2)]
         seq = [(0, u, f) for u in units

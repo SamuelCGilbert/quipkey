@@ -47,6 +47,9 @@ DEFAULT_CONFIG: dict = {
     # instead (T3 Code has its own Ctrl+Shift+D voice input). Windows: exe names.
     # Linux (KDE): set by the KWin script's config; see the README.
     "passthrough_apps": ["T3 Code (Beta).exe", "T3 Code.exe"],
+    # Windows: apps that scramble text typed quickly (Windows 11 Notepad drops and reorders the
+    # keystrokes). Quipkey pastes into these instead and then puts your clipboard back.
+    "paste_apps": ["Notepad.exe"],
 }
 
 

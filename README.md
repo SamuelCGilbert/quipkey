@@ -94,6 +94,7 @@ Only put the settings you want to change in the file, for example:
 | `trailing_space` | `true` | Add a space after the text, so dictations in a row join up. |
 | `input_device` | `null` | Microphone to use when you haven't picked one in the pill. `null` = the system default. |
 | `passthrough_apps` | T3 Code | Windows: while one of these programs (exe names) has focus, the hotkey goes to that program instead. |
+| `paste_apps` | Notepad | Windows: programs (exe names) that scramble text typed quickly. Quipkey pastes into these instead and then puts back what was on your clipboard. |
 | `pulse_source` | `null` | Linux: preferred PulseAudio/PipeWire source name, or a list (the first one that's plugged in wins). See `pactl list short sources`. |
 | `linux_paste_keys` | `"auto"` | Linux: `"ctrl+v"`, `"shift+insert"` or `"ctrl+shift+v"` to always use those keys. |
 | `linux_typer` | `"auto"` | Linux: `"uinput"`, `"wtype"`, `"ydotool"`, or `"clipboard"` (only copy the text). |
@@ -133,6 +134,7 @@ On a laptop with an AMD Ryzen 5 7640U, the CPU takes about 0.2–0.35 s for a ty
 - **Nothing happens (Linux).** Check the service: `systemctl --user status quipkey`, and run `quipkey toggle` in a terminal. If it says quipkey isn't running, see `journalctl --user -u quipkey`.
 - **The text isn't typed (Linux).** See the log (`~/.local/state/quipkey/quipkey.log`). Usually `/dev/uinput` isn't writable: run `install.sh` again and accept the fix, or add the udev rule it prints. If a paste fails, quipkey shows the text in a notification so it isn't lost.
 - **Ctrl+V goes into a terminal as `^V`.** quipkey detects terminals on KDE. Elsewhere, set `"linux_paste_keys": "shift+insert"`, or add your terminal's window class to `linux_terminal_apps`.
+- **Typed text comes out scrambled (Windows), like `Testing.sssss`.** Some apps can't keep up when Quipkey types a whole sentence at once; Windows 11 Notepad is one. Add the program's exe name to `paste_apps` in the settings file, and Quipkey pastes into it instead (Notepad is already on the list).
 - **Wrong microphone.** Click the microphone name on the pill while it's listening and pick another one. Quipkey remembers it.
 - **The model download fails.** Check your internet connection and look in the log. The next time you press the hotkey, quipkey tries again. Models are kept in `%LOCALAPPDATA%\quipkey\models` (Windows) or `~/.local/share/quipkey/models` (Linux).
 
