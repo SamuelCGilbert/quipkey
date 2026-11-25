@@ -59,21 +59,21 @@ def test_list_models_skips_embeddings(server):
 
 
 def test_polish_uses_first_model_and_sends_text(server):
-    assert polish("hello world", cfg(server.url)) == "Hello, world."
+    assert polish("hello there world", cfg(server.url)) == "Hello, world."
     req = server.requests[-1]
     assert req["model"] == "llama3.2:3b"
     assert req["temperature"] == 0
-    assert req["messages"][-1] == {"role": "user", "content": "hello world"}
+    assert req["messages"][-1]["content"] == "<dictation>\nhello there world\n</dictation>"
 
 
 def test_localhost_goes_to_ipv4(server):
     url = server.url.replace("127.0.0.1", "localhost")
-    assert polish("hello world", cfg(url)) == "Hello, world."
+    assert polish("hello there world", cfg(url)) == "Hello, world."
 
 
 def test_polish_strips_thinking_and_quotes(server):
-    server.reply = '<think>hmm</think>\n"Hello, world."'
-    assert polish("hello world", cfg(server.url, polish_model="qwen3")) == "Hello, world."
+    server.reply = "<think>hmm</think>\n“Hello, world’s end.”"
+    assert polish("hello there world", cfg(server.url, polish_model="qwen3")) == "Hello, world's end."
     assert server.requests[-1]["model"] == "qwen3"
 
 
@@ -83,9 +83,14 @@ def test_polish_rejects_an_answer_instead_of_a_cleanup(server):
         polish("write me a poem about the sea", cfg(server.url))
 
 
+def test_short_text_is_left_alone(server):
+    assert polish("okay thanks", cfg(server.url)) == "okay thanks"
+    assert server.requests == []
+
+
 def test_no_server():
     with pytest.raises(PolishError):
-        polish("hello", cfg("http://127.0.0.1:9/v1", polish_timeout=2))
+        polish("hello there world",cfg("http://127.0.0.1:9/v1", polish_timeout=2))
 
 
 def test_only_local_addresses():

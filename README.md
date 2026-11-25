@@ -106,10 +106,10 @@ Only put the settings you want to change in the file, for example:
 
 Polished needs a language model server on your computer; Quipkey doesn't include one:
 
-1. Install [Ollama](https://ollama.com) and run `ollama pull llama3.2` (a 2 GB model that's fast on most computers). Or use [LM Studio](https://lmstudio.ai): download a model and start its server (Developer tab).
+1. Install [Ollama](https://ollama.com) and run `ollama pull gemma3:4b` (3.3 GB; on an RTX 4070 it polishes a sentence in about 0.3 s, and it's usable on a CPU). `llama3.2` (2 GB) is a little faster but sometimes keeps the wrong half of a self-correction ("at two, no wait, at three"). Or use [LM Studio](https://lmstudio.ai): download a model and start its server (Developer tab).
 2. In the settings, set **Dictation style** to **Polished** and pick the **Model server**. The settings window shows whether it found the server and which model it uses.
 
-Your text goes only to that server. Quipkey refuses addresses outside your computer and local network, and ignores proxy settings for it. If the server isn't running or takes too long, Quipkey types the Clean text and tells you once. Polishing adds a moment to each dictation, depending on the model and your hardware. A model on the GPU competes with the speech model for video memory.
+Your text goes only to that server. Quipkey refuses addresses outside your computer and local network, and ignores proxy settings for it. If the server isn't running or takes too long, Quipkey types the Clean text and tells you once. Quipkey asks the server to load the model as soon as you start talking, so the first dictation after a break isn't slow (Ollama unloads a model after 5 idle minutes). Dictations of one or two words aren't polished. A model on the GPU competes with the speech model for video memory.
 
 ### CPU or GPU?
 
