@@ -216,6 +216,10 @@ class App:
                 self._flash(f"Mic error: {str(e)[:28]}")
                 return
             self.state = "recording"
+            if style_of(self.cfg) == "polished":  # load the language model while the user talks
+                from .polish import warm_up
+
+                threading.Thread(target=warm_up, args=(dict(self.cfg),), daemon=True).start()
             self.platform.set_cancel_key(True)
             self.overlay.set("recording")
         elif ev == "stop" and self.state == "recording":
