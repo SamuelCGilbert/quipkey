@@ -10,9 +10,9 @@ Speech recognition runs on your own computer. No cloud, no account, no subscript
 - Private: audio never leaves your computer. The only network access is the one-time model download.
 - Small and quiet: a pill appears at the bottom of the screen while you talk, and nothing else. It never takes the keyboard focus away from your app.
 - Pick the microphone from the pill while you talk.
-- Removes filler words ("um", "uh").
+- Three dictation styles: **Verbatim** (word for word), **Clean** (without "um", "uh" and repeated words) or **Polished** (grammar and punctuation fixed by a language model that also runs on your computer, through [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai)).
 - Uses your graphics card when it can, and the CPU otherwise.
-- A simple settings window: shortcut, microphone, GPU, start at sign-in.
+- A simple settings window: shortcut, microphone, GPU, dictation style, start at sign-in.
 - **Windows 10/11** and **Linux** (developed on KDE Plasma 6 on Wayland; GNOME and X11 also work). macOS is planned.
 
 ## Install
@@ -67,7 +67,7 @@ Open the settings window from the tray icon (Windows) or from your app menu or `
 - **Shortcut** (Windows; on Linux your desktop's keyboard settings own the shortcut) and **Microphone**
 - **Start when I sign in**
 - **Use the GPU**
-- **Remove filler words** and **Add a space after each dictation**
+- **Dictation style** (also in the tray menu) and **Add a space after each dictation**. See [Dictation styles](#dictation-styles).
 - **Apps that keep the shortcut** (Windows): while one of these is in front, the shortcut goes to that app instead of Quipkey.
 
 Everything is saved in `config.json`, which also has a few advanced settings. Open it with **Settings file** at the bottom of the settings window (on Linux it's `~/.config/quipkey/config.json`; `quipkey paths` shows where everything is). Restart Quipkey after you edit the file by hand (Windows: **Quit** in the tray menu, then start it from the Start menu; Linux: `systemctl --user restart quipkey`).
@@ -77,7 +77,7 @@ Only put the settings you want to change in the file, for example:
 ```json
 {
   "hotkey": "ctrl+alt+space",
-  "remove_fillers": false
+  "style": "verbatim"
 }
 ```
 
@@ -87,13 +87,29 @@ Only put the settings you want to change in the file, for example:
 | `model` | `"nemo-parakeet-tdt-0.6b-v2"` | Any [onnx-asr](https://github.com/istupakov/onnx-asr) model. `"nemo-parakeet-tdt-0.6b-v3"` understands 25 European languages. |
 | `quantization` | `"auto"` | `"auto"` uses the smaller `int8` model on the CPU (650 MB) and the full model on a GPU (2.5 GB). `"int8"`, or `null` for the full model. |
 | `device` | `"auto"` | `"auto"` uses the GPU when it can: CUDA (source installs with `onnxruntime-gpu`), else DirectML (Windows: any DirectX 12 GPU), else the CPU. Or `"cpu"`, `"directml"`, `"cuda"`. |
-| `remove_fillers` | `true` | Remove "um", "uh" and the like. |
+| `style` | `"clean"` | `"verbatim"`, `"clean"` or `"polished"`. See [Dictation styles](#dictation-styles). (Replaces `remove_fillers` from 0.1; an old `"remove_fillers": false` means `"verbatim"`.) |
+| `polish_url` | `"http://localhost:11434/v1"` | Polished: the OpenAI-compatible address of your model server. Ollama is `http://localhost:11434/v1`, LM Studio `http://localhost:1234/v1`. Only addresses on your computer or your local network are allowed. |
+| `polish_model` | `""` | Polished: the model name on that server. `""` uses the first model the server lists. |
+| `polish_timeout` | `30` | Polished: seconds to wait for the model before typing the Clean text instead. |
 | `trailing_space` | `true` | Add a space after the text, so dictations in a row join up. |
 | `input_device` | `null` | Microphone to use when you haven't picked one in the pill. `null` = the system default. |
 | `passthrough_apps` | T3 Code | Windows: while one of these programs (exe names) has focus, the hotkey goes to that program instead. |
 | `pulse_source` | `null` | Linux: preferred PulseAudio/PipeWire source name, or a list (the first one that's plugged in wins). See `pactl list short sources`. |
 | `linux_paste_keys` | `"auto"` | Linux: `"ctrl+v"`, `"shift+insert"` or `"ctrl+shift+v"` to always use those keys. |
 | `linux_typer` | `"auto"` | Linux: `"uinput"`, `"wtype"`, `"ydotool"`, or `"clipboard"` (only copy the text). |
+
+### Dictation styles
+
+- **Verbatim**: exactly what the speech model heard.
+- **Clean** (the default): without filler words ("um", "uh", "er") and words said twice by accident ("I I think" becomes "I think"). Words that are often doubled on purpose stay ("I know that that works").
+- **Polished**: Clean, then a language model fixes grammar, punctuation and false starts, so the text reads as if you'd typed it. It keeps your words and meaning, and doesn't answer questions you dictate.
+
+Polished needs a language model server on your computer; Quipkey doesn't include one:
+
+1. Install [Ollama](https://ollama.com) and run `ollama pull llama3.2` (a 2 GB model that's fast on most computers). Or use [LM Studio](https://lmstudio.ai): download a model and start its server (Developer tab).
+2. In the settings, set **Dictation style** to **Polished** and pick the **Model server**. The settings window shows whether it found the server and which model it uses.
+
+Your text goes only to that server. Quipkey refuses addresses outside your computer and local network, and ignores proxy settings for it. If the server isn't running or takes too long, Quipkey types the Clean text and tells you once. Polishing adds a moment to each dictation, depending on the model and your hardware. A model on the GPU competes with the speech model for video memory.
 
 ### CPU or GPU?
 

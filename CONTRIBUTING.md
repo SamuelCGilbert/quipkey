@@ -42,7 +42,8 @@ src/quipkey/
   overlay.py      the pill (Tk), which never takes focus
   tray.py         notification-area icon (Windows)
   settings.py     the settings window (applies changes live)
-  text.py         clean-up of the recognized text
+  text.py         the Verbatim and Clean dictation styles
+  polish.py       the Polished style: a local OpenAI-compatible model server (Ollama, LM Studio), local addresses only
   platforms/
     base.py       the interface each OS implements
     windows.py    RegisterHotKey, SendInput, no-activate overlay window

@@ -12,11 +12,11 @@ import threading
 import time
 
 from .audio import SAMPLE_RATE, Recorder
-from .config import load_config, load_state, save_state, setup_logging
+from .config import load_config, load_state, save_state, set_config_value, setup_logging
 from .meta import APP_DISPLAY_NAME, APP_NAME, VERSION
 from .overlay import Overlay
 from .platforms import Platform, get_platform
-from .text import clean_text, short_mic_name
+from .text import clean_text, finish, short_mic_name, style_of
 from .transcriber import Transcriber
 
 log = logging.getLogger(APP_NAME)
@@ -187,6 +187,18 @@ class App:
         except Exception:  # noqa: BLE001
             log.exception("Settings window failed")
 
+    def set_style(self, style: str):
+        """Dictation style from the tray or the settings window (UI thread)."""
+        if style == self.cfg.get("style"):
+            return
+        self.cfg["style"] = style
+        set_config_value("style", style)
+        log.info("Setting style = %r", style)
+        self._polish_warned = False
+        if self.settings and self.settings.win is not None:
+            self.settings.render()
+        self._tray_update()
+
     def _handle(self, ev):
         if ev == "settings":
             self.open_settings()
@@ -232,7 +244,28 @@ class App:
         except Exception:  # noqa: BLE001
             log.exception("Transcription failed")
             text = None
-        self.events.put(("call", lambda: self._done(text, job)))
+        if text and style_of(self.cfg) == "polished" and job == self.job:
+            text = self._polish(text, job)
+        self.events.put(("call", lambda: self._done(text and finish(text, self.cfg), job)))
+
+    def _polish(self, text, job):
+        """Worker thread: the polished text, or the clean text if the local model fails."""
+        from .polish import polish
+
+        self.events.put(("call", lambda: job == self.job and self.overlay.set("busy", "Polishing")))
+        t = time.time()
+        try:
+            out = polish(text, self.cfg)
+            log.info("Polished in %.2fs: %r", time.time() - t, out)
+            self._polish_warned = False
+            return out
+        except Exception as e:  # noqa: BLE001
+            log.warning("Polishing failed, typing the clean text: %s", e)
+            if not getattr(self, "_polish_warned", False):  # once until it works again
+                self._polish_warned = True
+                msg = f"Couldn't polish the text, so it was typed as Clean. {str(e)[:160]}"
+                self.events.put(("call", lambda: self.notify(msg)))
+            return text
 
     def _done(self, text, job):
         if job != self.job:

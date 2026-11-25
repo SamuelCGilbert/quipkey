@@ -25,6 +25,14 @@ LIGHT = {"bg": "#f3f3f5", "card": "#ffffff", "line": "#e4e4e9", "fg": "#17171a",
 
 DEVICE_NAMES = {"cpu": "the CPU", "directml": "the GPU (DirectML)", "cuda": "the GPU (CUDA)"}
 
+STYLE_INFO = {
+    "verbatim": ("Verbatim", "Exactly what you said, word for word."),
+    "clean": ("Clean", "Your words without “um”, “uh” and repeated words."),
+    "polished": ("Polished", "Clean, plus grammar and punctuation fixes so it reads like you "
+                 "typed it. Your words and meaning stay. Uses a language model on this computer "
+                 "(Ollama or LM Studio): your text never leaves it."),
+}
+
 
 def _open_path(path):
     try:
@@ -291,7 +299,8 @@ class SettingsWindow:
             self.body.destroy()
         self.body = tk.Frame(self.win, bg=th["bg"], padx=self.px(24), pady=self.px(20))
         self.body.pack(fill="both", expand=True)
-        self.body.configure(width=self.px(520))
+        # a fixed width, so the window doesn't change size when rows come and go
+        tk.Frame(self.body, bg=th["bg"], width=self.px(450), height=0).pack()
 
         head = tk.Frame(self.body, bg=th["bg"])
         head.pack(fill="x")
@@ -336,10 +345,16 @@ class SettingsWindow:
         self.status_label.pack(fill="x", pady=(self.px(4), 0))
 
         # Text
+        from .text import style_of
+
         card = self.section("Text")
-        _, right = self.row(card, "Remove filler words", "Drops “um”, “uh” and the like.")
-        self.toggle(right, bool(app.cfg["remove_fillers"]),
-                    lambda v: self._set("remove_fillers", v)).pack()
+        style = style_of(app.cfg)
+        _, right = self.row(card, "Dictation style", STYLE_INFO[style][1])
+        self.style_btn = self.button(right, STYLE_INFO[style][0] + "  ▾", self._style_menu,
+                                     width=9)  # the same for each style: no jumping layout
+        self.style_btn.pack()
+        if style == "polished":
+            self._polish_rows(card)
         _, right = self.row(card, "Add a space after each dictation",
                             "So the next dictation doesn't run into this one.")
         self.toggle(right, bool(app.cfg["trailing_space"]),
@@ -424,23 +439,116 @@ class SettingsWindow:
             self.app.notify(f"Couldn't change that: {e}")
             self.render()
 
-    def _mic_menu(self):
+    def _popup(self, btn, items):
+        """A drop-down menu under `btn`. items: (label, selected, command)."""
         import tkinter as tk
 
+        th = self.th
+        m = tk.Menu(self.win, tearoff=False, bg=th["card"], fg=th["fg"], bd=0,
+                    activebackground=th["ctl_hover"], activeforeground=th["fg"], font=self.f)
+        for label, selected, cmd in items:
+            m.add_command(label=("✓  " if selected else "     ") + label, command=cmd)
+        m.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+
+    def _mic_menu(self):
         from .audio import list_mics
 
-        app, th = self.app, self.th
+        app = self.app
         try:
             app.recorder.mics = list_mics()
         except Exception:  # noqa: BLE001
             log.exception("Couldn't list mics")
-        m = tk.Menu(self.win, tearoff=False, bg=th["card"], fg=th["fg"], bd=0,
-                    activebackground=th["ctl_hover"], activeforeground=th["fg"], font=self.f)
-        for key, label, selected in app._mic_options():
-            m.add_command(label=("✓  " if selected else "     ") + label,
-                          command=lambda k=key: self._choose_mic(k))
-        b = self.mic_btn
-        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        self._popup(self.mic_btn, [(label, selected, lambda k=key: self._choose_mic(k))
+                                   for key, label, selected in app._mic_options()])
+
+    # -- dictation style
+    def _style_menu(self):
+        from .text import STYLES, style_of
+
+        cur = style_of(self.app.cfg)
+        self._popup(self.style_btn, [(STYLE_INFO[s][0], s == cur, lambda s=s: self._set_style(s))
+                                     for s in STYLES])
+
+    def _set_style(self, style):
+        self.app.set_style(style)  # redraws this window
+
+    def _polish_rows(self, card):
+        """Model server and model for the Polished style. The model list loads in the background."""
+        import threading
+
+        from .polish import PolishError, list_models, server_hint, server_label
+
+        cfg, th = self.app.cfg, self.th
+        _, right = self.row(card, "Model server")
+        self.server_btn = self.button(right, server_label(cfg["polish_url"])[:28] + "  ▾",
+                                      self._server_menu)
+        self.server_btn.pack()
+        left, right = self.row(card, "Model")
+        self.model_btn = self.button(right, (cfg["polish_model"] or "Automatic")[:28] + "  ▾",
+                                     self._model_menu)
+        self.model_btn.pack()
+        label = self.label(left, f"Looking for {server_label(cfg['polish_url'])}…", font=self.f_small,
+                           fg=th["dim"], wraplength=self.px(300))
+        label.pack(fill="x", pady=(self.px(2), 0))
+        self.polish_models = []
+        url = cfg["polish_url"]
+
+        def show(models, err):
+            try:
+                if not label.winfo_exists():  # the page was redrawn meanwhile
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            self.polish_models = models
+            chosen = cfg["polish_model"]
+            if err:
+                msg, fg = f"{err} {server_hint(url)}", th["danger"]
+            elif not models:
+                msg, fg = f"The server has no models yet. {server_hint(url)}", th["danger"]
+            elif chosen and chosen not in models:
+                msg, fg = f"{chosen} isn't on this server. Pick another model.", th["danger"]
+            else:
+                msg, fg = f"Ready: {chosen or models[0]}.", th["accent"]
+            label.config(text=msg, fg=fg)
+
+        def fetch():
+            try:
+                models, err = list_models(url), None
+            except PolishError as e:
+                models, err = [], f"{e}."
+            except Exception as e:  # noqa: BLE001
+                models, err = [], f"Couldn't ask the model server: {e}."
+            self.app.events.put(("call", lambda: show(models, err)))
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _server_menu(self):
+        from .polish import SERVERS, server_label
+
+        cur = self.app.cfg["polish_url"]
+        name = server_label(cur)
+        items = [(label, label == name, lambda u=url: self._set_polish("polish_url", u))
+                 for label, url, _ in SERVERS]
+        if name not in (label for label, _, _ in SERVERS):
+            items.append((cur, True, lambda: None))  # an address from the settings file
+        self._popup(self.server_btn, items)
+
+    def _model_menu(self):
+        cur = self.app.cfg["polish_model"]
+        models = list(self.polish_models)
+        if cur and cur not in models:
+            models.append(cur)
+        items = [("Automatic", not cur, lambda: self._set_polish("polish_model", ""))]
+        items += [(m, m == cur, lambda m=m: self._set_polish("polish_model", m)) for m in models]
+        self._popup(self.model_btn, items)
+
+    def _set_polish(self, key, value):
+        if self.app.cfg[key] == value:
+            return
+        self._set(key, value)
+        if key == "polish_url" and self.app.cfg["polish_model"]:
+            self._set("polish_model", "")  # model names differ between servers
+        self.app._polish_warned = False
+        self.render()
 
     def _choose_mic(self, key):
         app = self.app
