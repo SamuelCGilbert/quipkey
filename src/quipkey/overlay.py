@@ -42,7 +42,7 @@ class Overlay:
         fam = platform.ui_font(root)
         self.font = (fam, 10)
         self.small = (fam, 9)
-        self._tick()
+        self._ticking = False  # the animation timer runs only while recording or busy
 
     # -- geometry: the window grows upward when the mic menu is open; the pill stays put
     def _menu_h(self):
@@ -105,6 +105,9 @@ class Overlay:
             self._place()
             self.platform.overlay_show(self.win)
         self._draw()
+        if state in ("recording", "busy") and not self._ticking:
+            self._ticking = True
+            self.root.after(50, self._tick)
 
     def _round_rect(self, x0, y0, x1, y1, r, fill):
         c = self.c
@@ -173,4 +176,6 @@ class Overlay:
             self.levels = self.levels[1:] + [self.get_level()]
         if self.state in ("recording", "busy"):
             self._draw()
-        self.root.after(50, self._tick)
+            self.root.after(50, self._tick)
+        else:
+            self._ticking = False
