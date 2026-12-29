@@ -1,7 +1,8 @@
 """The app: idle -> recording -> busy (transcribing) -> idle.
 
 All state changes happen on the Tk thread. Other threads (hotkey, socket, model loader, tray)
-only put events into `self.events`, which `_pump` drains every 30 ms.
+only put events into `self.events`. Each put wakes the Tk thread (a small waker thread sends it
+a virtual event), so the idle app sleeps instead of polling.
 """
 from __future__ import annotations
 
@@ -21,13 +22,28 @@ from .transcriber import Transcriber
 log = logging.getLogger(APP_NAME)
 
 
+WAKE_EVENT = "<<QuipkeyWake>>"
+
+
+class WakeQueue(queue.Queue):
+    """A queue whose put() also sets `pending`, so a waiter knows there is something to drain."""
+
+    def __init__(self):
+        super().__init__()
+        self.pending = threading.Event()
+
+    def put(self, item, block=True, timeout=None):
+        super().put(item, block, timeout)
+        self.pending.set()
+
+
 class App:
     def __init__(self, platform: Platform):
         import tkinter as tk
 
         self.platform = platform
         self.cfg = load_config()
-        self.events: queue.Queue = queue.Queue()
+        self.events: WakeQueue = WakeQueue()
         self.recorder = Recorder(self.cfg)
         self.state = "idle"
         self.target = None
@@ -54,7 +70,25 @@ class App:
                 log.exception("No tray icon")
         log.info("%s %s ready. Start dictation with %s", APP_NAME, VERSION,
                  platform.hotkey_label(self.cfg) if platform.name == "windows" else f"`{APP_NAME} toggle`")
-        self.root.after(30, self._pump)
+        self.root.bind(WAKE_EVENT, lambda e: self._pump())
+        self.root.after_idle(self._start_waker)  # runs once mainloop is up
+
+    def _start_waker(self):
+        self._pump()  # whatever arrived before the main loop started
+        threading.Thread(target=self._wake_loop, daemon=True, name="waker").start()
+
+    def _wake_loop(self):
+        """Block until an event is posted, then wake the Tk thread. Producers never touch Tk
+        themselves, so they can't block on a busy Tk thread."""
+        import tkinter as tk
+
+        while True:
+            self.events.pending.wait()
+            self.events.pending.clear()
+            try:
+                self.root.event_generate(WAKE_EVENT, when="tail")
+            except (RuntimeError, tk.TclError):  # the window is gone: quitting
+                return
 
     # -- model
     def _new_transcriber(self) -> Transcriber:
@@ -142,7 +176,6 @@ class App:
                     self._handle(ev)
         except queue.Empty:
             pass
-        self.root.after(30, self._pump)
 
     def open_settings(self):
         if self.settings is None:
